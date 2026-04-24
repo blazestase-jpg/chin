@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Китайский язык — укажи пальцем правильный ответ</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        body {
+            overflow: hidden;
+            font-family: 'Segoe UI', 'Noto Sans CJK SC', 'Microsoft YaHei', 'PingFang SC', 'Comic Neue', sans-serif;
+            height: 100vh;
+            width: 100vw;
+            position: relative;
+        }
+
+        /* Видео на весь экран — лёгкое затенение, но без сильного размытия */
+        #backgroundVideo {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            z-index: 0;
+            filter: brightness(0.85) contrast(1.05);
+        }
+
+        /* Холст для отрисовки руки поверх видео */
+        #handCanvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* Игровой интерфейс поверх камеры — прозрачный, без сильного blur */
+        .game-overlay {
+            position: relative;
+            z-index: 2;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0, 0, 0, 0.35); /* затемнение для читаемости текста */
+            padding: 20px;
+        }
+
+        .score-panel {
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(4px);
+            border-radius: 60px;
+            padding: 8px 28px;
+            display: inline-block;
+            margin-bottom: 15px;
+            border: 2px solid #ffd966;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.3);
+        }
+
+        .score-panel span {
+            font-size: 1.8rem;
+            font-weight: bold;
+            color: #ffd966;
+            text-shadow: 2px 2px 0 #aa6f00;
+        }
+
+        .question-card {
+            background: rgba(30, 30, 45, 0.85);
+            backdrop-filter: blur(3px);
+            padding: 20px 35px;
+            border-radius: 70px;
+            font-size: 2rem;
+            font-weight: bold;
+            color: #fff3cf;
+            text-align: center;
+            margin: 15px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            border: 2px solid #ffbb66;
+            line-height: 1.4;
+            font-family: 'Segoe UI', 'Noto Sans CJK SC', monospace;
+        }
+
+        /* Китайский текст чуть крупнее */
+        .chinese-text {
+            font-size: 2.1rem;
+            letter-spacing: 2px;
+        }
+
+        .bubbles-container {
+            display: flex;
+            gap: 55px;
+            margin: 35px 0;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        .option-bubble {
+            width: 210px;
+            height: 210px;
+            border-radius: 50%;
+            background: radial-gradient(circle at 35% 35%, #ffaa66, #e05a00);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 2.4rem;
+            font-weight: bold;
+            color: white;
+            text-shadow: 2px 2px 0 #8b3c00;
+            cursor: pointer;
+            transition: all 0.12s ease;
+            box-shadow: 0 12px 0 #9a3f00;
+            border: 3px solid #ffdd99;
+            font-family: 'Segoe UI', 'Noto Sans CJK SC', monospace;
+            text-align: center;
+            padding: 15px;
+        }
+
+        .option-bubble.highlight {
+            transform: scale(1.1);
+            background: radial-gradient(circle at 35% 35%, #ffdd88, #ffaa33);
+            box-shadow: 0 6px 0 #9a3f00;
+            border: 4px solid #ffffaa;
+            color: #2c1a00;
+            text-shadow: 1px 1px 0 #ffcc88;
+        }
+
+        .status-message {
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(3px);
+            padding: 10px 28px;
+            border-radius: 50px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: #c8ffb0;
+            margin-top: 15px;
+            border-left: 5px solid #ffaa44;
+            font-family: monospace;
+        }
+
+        .instruction-tip {
+            background: rgba(0,0,0,0.55);
+            backdrop-filter: blur(2px);
+            padding: 6px 18px;
+            border-radius: 40px;
+            font-size: 1rem;
+            margin-bottom: 10px;
+            color: #ffefb9;
+        }
+
+        @media (max-width: 750px) {
+            .option-bubble { width: 150px; height: 150px; font-size: 1.8rem; }
+            .question-card { font-size: 1.4rem; padding: 14px 24px; }
+            .chinese-text { font-size: 1.6rem; }
+            .bubbles-container { gap: 30px; }
+        }
+    </style>
+</head>
+<body>
+
+    <video id="backgroundVideo" autoplay playsinline muted></video>
+    <canvas id="handCanvas"></canvas>
+
+    <div class="game-overlay">
+        <div class="instruction-tip">
+            🎯 指向正确的气泡 |  Наведи указательный палец на пузырь с ответом
+        </div>
+        <div class="score-panel">
+            <span>⭐ 分数 (Очки): <span id="scoreValue">0</span></span>
+        </div>
+
+        <div class="question-card" id="questionText">
+            我没有电视，我不 _____ 看《Сокровища Императора》。
+        </div>
+
+        <div class="bubbles-container" id="optionsContainer">
+            <!-- динамические пузыри -->
+        </div>
+
+        <div class="status-message" id="statusMsg">
+            🖐️ 把手放在摄像头前 | Покажи палец в камеру
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script>
+        // ---------- ЗАДАНИЯ ПО КИТАЙСКОМУ (в точности как в запросе) ----------
+        const questions = [
+            { text: "我没有电视，我不 _____ 看《Сокровища Императора》。", correct: "能", options: ["要", "能"] },
+            { text: "我姐姐 _____ 了，她不去学校。", correct: "病", options: ["病", "药房"] },
+            { text: "_____ 你不去公园？", correct: "为什么", options: ["要", "为什么"] },
+            { text: "我 _____ 去医院，我头疼。", correct: "要", options: ["要", "能"] },
+            { text: "妈妈去 _____ 买药。", correct: "药房", options: ["病", "药房"] },
+            { text: "南南问：“你 _____ 什么不去看病？”", correct: "为什么", options: ["为什么", "能"] },
+            { text: "他 _____ 说汉语，也会写汉字。", correct: "能", options: ["能", "要"] },
+            { text: "我 _____ 去药房，我姐姐病了。", correct: "要", options: ["为什么", "要"] },
+            { text: "这个病人去 _____ 看病。", correct: "药房", options: ["药房", "能"] },
+            { text: "你 _____ 不来我家玩？", correct: "为什么", options: ["要", "为什么"] }
+        ];
+
+        let currentIndex = 0;
+        let score = 0;
+        let canAnswer = true;
+        let selectionTimeout = null;
+        let currentCorrect = "";
+        let currentOptionsArr = [];
+        let lastHighlightedValue = null;
+        let fingerHoverTimeout = null;
+
+        // DOM
+        const questionEl = document.getElementById("questionText");
+        const optionsContainer = document.getElementById("optionsContainer");
+        const scoreSpan = document.getElementById("scoreValue");
+        const statusMsgDiv = document.getElementById("statusMsg");
+
+        function loadQuestion(index) {
+            canAnswer = true;
+            lastHighlightedValue = null;
+            if (fingerHoverTimeout) clearTimeout(fingerHoverTimeout);
+            const q = questions[index % questions.length];
+            currentCorrect = q.correct;
+            currentOptionsArr = [...q.options];
+            questionEl.innerHTML = q.text;
+            // небольшое перемешивание для динамики (но сохраняем оба варианта)
+            if (Math.random() > 0.5) currentOptionsArr.reverse();
+            renderBubbles(currentOptionsArr);
+        }
+
+        function renderBubbles(options) {
+            optionsContainer.innerHTML = "";
+            options.forEach(opt => {
+                const bubble = document.createElement("div");
+                bubble.className = "option-bubble";
+                bubble.innerText = opt;
+                bubble.setAttribute("data-value", opt);
+                // поддержка мышки для удобства тестирования
+                bubble.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    if (!canAnswer) {
+                        statusMsgDiv.innerText = "⏳ 已经回答过了 | Уже отвечено, жди вопроса";
+                        return;
+                    }
+                    handleAnswer(opt);
+                });
+                optionsContainer.appendChild(bubble);
+            });
+        }
+
+        function handleAnswer(selectedValue) {
+            if (!canAnswer) return false;
+            if (selectedValue === currentCorrect) {
+                score++;
+                scoreSpan.innerText = score;
+                statusMsgDiv.innerText = "✅ 正确！ +1分 | Правильно! +1 очко ✅";
+                canAnswer = false;
+                if (selectionTimeout) clearTimeout(selectionTimeout);
+                selectionTimeout = setTimeout(() => {
+                    currentIndex = (currentIndex + 1) % questions.length;
+                    loadQuestion(currentIndex);
+                    statusMsgDiv.innerText = "🖐️ 指向下一个答案 | Наведи палец на следующий ответ";
+                }, 1300);
+                return true;
+            } else {
+                statusMsgDiv.innerText = `❌ 不正确！ Правильно: "${currentCorrect}". Попробуй ещё ❌`;
+                canAnswer = false;
+                if (selectionTimeout) clearTimeout(selectionTimeout);
+                selectionTimeout = setTimeout(() => {
+                    canAnswer = true;
+                    statusMsgDiv.innerText = "🖐️ 再次指向气泡 | Снова наведи палец на пузырь";
+                    lastHighlightedValue = null;
+                }, 1400);
+                return false;
+            }
+        }
+
+        function highlightBubble(value) {
+            document.querySelectorAll(".option-bubble").forEach(b => {
+                b.classList.remove("highlight");
+            });
+            if (!value) return;
+            const target = Array.from(document.querySelectorAll(".option-bubble")).find(
+                b => b.getAttribute("data-value") === value
+            );
+            if (target) target.classList.add("highlight");
+        }
+
+        function getBubbleUnderFinger(normX, normY) {
+            const screenX = normX * window.innerWidth;
+            const screenY = normY * window.innerHeight;
+            let bestBubble = null;
+            let minDist = 120;
+            const bubbles = document.querySelectorAll(".option-bubble");
+            for (let bubble of bubbles) {
+                const rect = bubble.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                const distance = Math.hypot(screenX - centerX, screenY - centerY);
+                const radius = rect.width / 2 + 28;
+                if (distance < radius && distance < minDist) {
+                    minDist = distance;
+                    bestBubble = bubble;
+                }
+            }
+            return bestBubble ? bestBubble.getAttribute("data-value") : null;
+        }
+
+        async function initFullscreenHandTracking() {
+            const video = document.getElementById("backgroundVideo");
+            const canvas = document.getElementById("handCanvas");
+            const ctx = canvas.getContext("2d");
+
+            function resizeCanvas() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+            }
+            window.addEventListener("resize", resizeCanvas);
+            resizeCanvas();
+
+            const handsInstance = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            handsInstance.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.6,
+                minTrackingConfidence: 0.6
+            });
+
+            handsInstance.onResults((results) => {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                if (results.image) {
+                    ctx.save();
+                    ctx.scale(-1, 1);
+                    ctx.drawImage(results.image, -canvas.width, 0, canvas.width, canvas.height);
+                    ctx.restore();
+                }
+
+                let currentFingerOption = null;
+                if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                    const landmarks = results.multiHandLandmarks[0];
+                    drawSkeleton(ctx, landmarks, canvas.width, canvas.height);
+                    const indexTip = landmarks[8];
+                    if (indexTip) {
+                        let mappedX = 1 - indexTip.x;
+                        let mappedY = indexTip.y;
+                        const optionValue = getBubbleUnderFinger(mappedX, mappedY);
+                        currentFingerOption = optionValue;
+                        if (optionValue) {
+                            highlightBubble(optionValue);
+                            if (canAnswer && lastHighlightedValue !== optionValue) {
+                                lastHighlightedValue = optionValue;
+                                if (fingerHoverTimeout) clearTimeout(fingerHoverTimeout);
+                                fingerHoverTimeout = setTimeout(() => {
+                                    if (canAnswer && lastHighlightedValue === optionValue) {
+                                        handleAnswer(optionValue);
+                                        lastHighlightedValue = null;
+                                    }
+                                }, 500);
+                            } else if (!canAnswer) {
+                                // ничего
+                            }
+                        } else {
+                            if (fingerHoverTimeout) clearTimeout(fingerHoverTimeout);
+                            lastHighlightedValue = null;
+                            highlightBubble(null);
+                        }
+                        statusMsgDiv.innerText = "🔍 看到手指了！指向气泡 | Палец вижу, наведи на пузырь";
+                    } else {
+                        resetSelection();
+                    }
+                } else {
+                    resetSelection();
+                    statusMsgDiv.innerText = "🖐️ 伸出手指，指向摄像头 | Покажи палец в камеру";
+                }
+
+                function resetSelection() {
+                    if (fingerHoverTimeout) clearTimeout(fingerHoverTimeout);
+                    lastHighlightedValue = null;
+                    highlightBubble(null);
+                }
+            });
+
+            const cameraObj = new Camera(video, {
+                onFrame: async () => {
+                    await handsInstance.send({ image: video });
+                },
+                width: 1280,
+                height: 720
+            });
+            cameraObj.start();
+        }
+
+        function drawSkeleton(ctx, landmarks, width, height) {
+            ctx.save();
+            ctx.scale(-1, 1);
+            ctx.translate(-width, 0);
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = "#00ffcc";
+            ctx.fillStyle = "#ff66aa";
+            for (let lm of landmarks) {
+                const x = lm.x * width;
+                const y = lm.y * height;
+                ctx.beginPath();
+                ctx.arc(x, y, 8, 0, 2 * Math.PI);
+                ctx.fill();
+                ctx.stroke();
+            }
+            const connections = [
+                [0,1],[1,2],[2,3],[3,4],
+                [0,5],[5,6],[6,7],[7,8],
+                [0,9],[9,10],[10,11],[11,12],
+                [0,13],[13,14],[14,15],[15,16],
+                [0,17],[17,18],[18,19],[19,20]
+            ];
+            ctx.beginPath();
+            ctx.strokeStyle = "#ffff99";
+            ctx.lineWidth = 3;
+            for (let conn of connections) {
+                const a = landmarks[conn[0]];
+                const b = landmarks[conn[1]];
+                if (a && b) {
+                    ctx.moveTo(a.x * width, a.y * height);
+                    ctx.lineTo(b.x * width, b.y * height);
+                    ctx.stroke();
+                }
+            }
+            ctx.restore();
+        }
+
+        function startGame() {
+            loadQuestion(0);
+            initFullscreenHandTracking().catch(err => {
+                console.error(err);
+                statusMsgDiv.innerText = "⚠️ 摄像头错误 | Ошибка камеры, проверьте разрешение";
+            });
+        }
+
+        startGame();
+    </script>
+</body>
+</html>
